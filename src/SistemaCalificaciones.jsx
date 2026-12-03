@@ -649,7 +649,7 @@ function InstallAppButton({ estilo = {} }) {
   );
 }
 
-function NotaInput({ value, onCommit, title, primerCiclo = false }) {
+function NotaInput({ value, onCommit, title, primerCiclo = false, aparte = false }) {
   const [local, setLocal] = useState(value ?? '');
   const [focused, setFocused] = useState(false);
   const inputRef = useRef(null);
@@ -709,7 +709,7 @@ function NotaInput({ value, onCommit, title, primerCiclo = false }) {
       {mostrarAbrev ? (
         <div
           onClick={() => setFocused(true)}
-          className="nota-input flex items-center justify-center font-black cursor-text"
+          className={`nota-input${aparte ? ' nota-recup' : ''} flex items-center justify-center font-black cursor-text`}
           style={{ borderRadius: 0, borderTop: '1px solid #ddd6fe', borderBottom: '1px solid #ddd6fe', fontSize: '9px', color: colorNotaCiclo(local, primerCiclo)?.text || '#6d28d9', backgroundColor: colorNotaCiclo(local, primerCiclo)?.bg || '#f5f3ff' }}
         >
           {abrevConceptual(local)}
@@ -717,14 +717,14 @@ function NotaInput({ value, onCommit, title, primerCiclo = false }) {
       ) : (
         <input
           ref={inputRef}
-          type="text" inputMode="decimal" className="nota-input"
+          type="text" inputMode="decimal" className={`nota-input${aparte ? ' nota-recup' : ''}`}
           style={{ borderRadius: 0, borderTop: '1px solid #ddd6fe', borderBottom: '1px solid #ddd6fe', backgroundColor: local ? (colorNotaCiclo(local, primerCiclo)?.bg || '') : '', color: local ? (colorNotaCiclo(local, primerCiclo)?.text || '#374151') : '#374151' }}
           value={local} onChange={handleChange} onBlur={handleBlur} onFocus={() => setFocused(true)}
           onKeyDown={(e) => {
             if (e.key === 'Tab' || e.key === 'Enter') {
               e.preventDefault();
               handleBlur({ target: { value: local } });
-              const inputs = Array.from(document.querySelectorAll('.nota-input:not([disabled])'));
+              const inputs = Array.from(document.querySelectorAll('.nota-input:not([disabled]):not(.nota-recup)'));
               const idx = inputs.indexOf(e.target);
               if (idx !== -1) {
                 const next = e.shiftKey ? inputs[idx - 1] : inputs[idx + 1];
@@ -776,7 +776,7 @@ function generarPDF({ materia, grado, estActuales, criteriosPorBimestre, usuario
   doc.text(`Fecha de emisión: ${hoy}`, pageW / 2, 24, { align: 'center' });
 
   // Cabecera de tabla
-  const head = [['Apellido y Nombres', '1° Bimestre', '2° Bimestre', '1° Cuatrim.', '3° Bimestre', '4° Bimestre', '2° Cuatrim.', 'Prom. Final']];
+  const head = [['Apellido y Nombres', '1° Bimestre', '2° Bimestre', '1° Cuatrim.', '3° Bimestre', '4° Bimestre', '2° Cuatrim.', 'Prom. Final', 'Recup. Dic', 'Recup. Feb']];
 
   const body = estActuales.map(e => {
     const b1 = e.bimestres?.[1]?.nota || '';
@@ -789,7 +789,7 @@ function generarPDF({ materia, grado, estActuales, criteriosPorBimestre, usuario
     // Si no hay promedio final, mostrar el último bimestre disponible
     const pfMostrar = pfraw || b4 || b3 || b2 || b1;
     const fmt = (v) => v ? (primerCiclo ? textoConceptual(v) : v) : '—';
-    return [e.nombre, fmt(b1), fmt(b2), fmt(c1raw), fmt(b3), fmt(b4), fmt(c2raw), fmt(pfMostrar)];
+    return [e.nombre, fmt(b1), fmt(b2), fmt(c1raw), fmt(b3), fmt(b4), fmt(c2raw), fmt(pfMostrar), fmt(e.recup?.dic || ''), fmt(e.recup?.feb || '')];
   });
 
   autoTable(doc, {
@@ -803,6 +803,8 @@ function generarPDF({ materia, grado, estActuales, criteriosPorBimestre, usuario
       3: { fillColor: [237, 233, 254] },
       6: { fillColor: [237, 233, 254] },
       7: { fillColor: [199, 210, 254], fontStyle: 'bold' },
+      8: { fillColor: [254, 243, 199] },
+      9: { fillColor: [254, 243, 199] },
     },
     alternateRowStyles: { fillColor: [249, 250, 251] },
     tableLineColor: [180, 180, 180],
@@ -1251,6 +1253,7 @@ async function generarPDFUnificado({ usuario, alumnosGlobales: alumnosGlobalesPr
         agregarFirma(y + 8, grado);
       }
 
+      let datosTallRecup = [];
       if (includeTalleres) {
         const talleres = areas.talleres;
         const snapsTall = await Promise.all(
@@ -1260,6 +1263,7 @@ async function generarPDFUnificado({ usuario, alumnosGlobales: alumnosGlobalesPr
           nombre: m.nombre,
           estudiantes: snapsTall[i].exists() ? (snapsTall[i].data().estudiantes || []) : []
         }));
+        datosTallRecup = datosTall;
         pdfDoc.addPage();
         encabezado(`Talleres — ${bimActivo} Bimestre`, grado);
         const headTallRow = ['#', 'Alumno/a'];
@@ -1278,6 +1282,34 @@ async function generarPDFUnificado({ usuario, alumnosGlobales: alumnosGlobalesPr
           tableLineColor: [180, 180, 180], tableLineWidth: 0.3,
         });
         agregarFirma(pdfDoc.lastAutoTable.finalY + 10, grado);
+      }
+
+      // ── Recuperatorios de diciembre y febrero: solo se agrega la página si hay alguna nota cargada ──
+      {
+        const materiasRecup = [...datosCurr, ...datosEsp, ...datosTallRecup];
+        const fmtRecup = (v) => v ? (primerCiclo ? textoConceptual(v) : String(v)) : '—';
+        const filasRecup = [];
+        alumnosOrdenados.forEach(al => {
+          materiasRecup.forEach(({ nombre, estudiantes }) => {
+            const est = estudiantes.find(e => e.dni === al.dni);
+            const d = est?.recup?.dic, f = est?.recup?.feb;
+            if (d || f) filasRecup.push([al.nombre, nombre, fmtRecup(d), fmtRecup(f)]);
+          });
+        });
+        if (filasRecup.length > 0) {
+          pdfDoc.addPage();
+          encabezado('Recuperatorios — Diciembre y Febrero', grado);
+          autoTable(pdfDoc, {
+            startY: 32, head: [['Alumno/a', 'Asignatura', 'Recup. Dic', 'Recup. Feb']], body: filasRecup,
+            margin: { left: PDF_MARGIN, right: PDF_MARGIN },
+            styles: { font: 'helvetica', fontSize: 8, cellPadding: 2, halign: 'center', lineColor: [200,200,200], lineWidth: 0.2, overflow: 'linebreak' },
+            headStyles: { fillColor: [146, 64, 14], textColor: 255, fontStyle: 'bold', halign: 'center' },
+            columnStyles: { 0: { halign: 'left' }, 1: { halign: 'left' } },
+            alternateRowStyles: { fillColor: [255, 251, 235] },
+            tableLineColor: [180, 180, 180], tableLineWidth: 0.3,
+          });
+          agregarFirma(pdfDoc.lastAutoTable.finalY + 10, grado);
+        }
       }
 
       if (gradosDocente.indexOf(grado) < gradosDocente.length - 1) pdfDoc.addPage();
@@ -1515,7 +1547,7 @@ async function restaurarNotasDeAlumnoEnMateria(db, item, dni) {
 // ══════════════════════════════════════════════════════════════
 // AYUDA + REPORTE DE PROBLEMAS (botón flotante "?")
 // ══════════════════════════════════════════════════════════════
-const APP_VERSION = '2026-11-23';
+const APP_VERSION = '2026-12-03';
 
 const MOTIVOS_REPORTE = [
   { id: 'pantalla_vacia', l: 'Pantalla vacía' },
@@ -2816,6 +2848,52 @@ export default function SistemaCalificaciones() {
         showToast();
         setSavedCells(prev => ({ ...prev, [`${id}_${bimestre}`]: true }));
         setTimeout(() => setSavedCells(prev => { const n={...prev}; delete n[`${id}_${bimestre}`]; return n; }), 1500);
+      } catch(e) {
+        showAlert('⚠️ No se pudo guardar. Verificá tu conexión e intentá de nuevo.', 'error', 'Error');
+      } finally {
+        pendientesRef.current = Math.max(0, pendientesRef.current - 1);
+      }
+    });
+  };
+
+  // Recuperatorios de diciembre y febrero. Se guardan aparte (est.recup.dic / est.recup.feb):
+  // NO modifican bimestres, cuatrimestres ni el promedio final.
+  const actualizarRecup = (id, clave, valor) => {
+    const key = `${materia.nombre}-${grado}`;
+    const fsKey = safeKey(`${materia.nombre}_${grado}`);
+    if (estudiantesLatestRef.current[key] === undefined || errores.calificaciones) {
+      showAlert('Los datos de esta materia todavía no se cargaron bien desde el servidor, por eso NO se guardó este cambio. Esperá unos segundos o recargá la página.', 'warning', 'No se guardó')
+      return;
+    }
+    const etiqueta = clave === 'dic' ? 'Recup. Dic' : 'Recup. Feb';
+    const listaActual = estudiantesLatestRef.current[key] || [];
+    const lista = listaActual.map(est => {
+      if (est.id !== id) return est;
+      const valorAnterior = est.recup?.[clave] || '';
+      if (valor !== valorAnterior && (valor || valorAnterior)) {
+        setDoc(doc(collection(db, 'logs')), {
+          docente: usuario?.nombre || '—',
+          alumno: est.nombre,
+          materia: materia.nombre,
+          grado, bimestre: '', instancia: etiqueta,
+          criterio: etiqueta,
+          antes: valorAnterior || '(vacío)',
+          despues: valor || '(vacío)',
+          fecha: new Date().toISOString(),
+          fechaCorta: new Date().toLocaleDateString('es-AR'),
+          hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+        });
+      }
+      return { ...est, recup: { ...(est.recup || {}), [clave]: valor } };
+    });
+    estudiantesLatestRef.current = { ...estudiantesLatestRef.current, [key]: lista };
+    setEstudiantes(prev => ({ ...prev, [key]: lista }));
+    pendientesRef.current += 1;
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      const listaFinal = estudiantesLatestRef.current[key] || [];
+      try {
+        await setDoc(doc(db, 'calificaciones', fsKey), { estudiantes: listaFinal }, { merge: true });
+        showToast();
       } catch(e) {
         showAlert('⚠️ No se pudo guardar. Verificá tu conexión e intentá de nuevo.', 'error', 'Error');
       } finally {
@@ -4695,6 +4773,8 @@ export default function SistemaCalificaciones() {
                       <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#2e3a8a', minWidth: 70, borderLeft: 'var(--bim-sep)', borderRight: 'var(--bim-sep)' }}>2° Cuat.</th>
                     )}
                     <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#3b1d8a', minWidth: 80, borderLeft: 'var(--bim-sep)' }}>Final</th>
+                    <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#92400e', minWidth: 70, borderLeft: 'var(--bim-sep)' }}>Recup. Dic</th>
+                    <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#92400e', minWidth: 70, borderRight: 'var(--bim-sep)' }}>Recup. Feb</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4799,6 +4879,24 @@ export default function SistemaCalificaciones() {
                           <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 44, height: 27, borderRadius: 5, fontSize: primerCiclo && promFinal ? 9 : 13, fontWeight: 800, background: 'var(--violet)', color: '#fff', border: '1.5px solid var(--violet)' }}>
                             {promFinal ? (primerCiclo ? textoConceptual(promFinal) : promFinal) : '—'}
                           </span>
+                        </td>
+                        <td style={{ padding: '8px 11px', textAlign: 'center', background: '#fffbeb', borderLeft: 'var(--bim-sep)' }}>
+                          {soloLectura ? (
+                            <div className="nota-input flex items-center justify-center font-black" style={{ fontSize: primerCiclo ? '9px' : '12px', backgroundColor: colorNotaCiclo(e.recup?.dic, primerCiclo)?.bg || '', color: colorNotaCiclo(e.recup?.dic, primerCiclo)?.text || '#374151' }}>
+                              {e.recup?.dic ? (primerCiclo ? abrevConceptual(e.recup.dic) : e.recup.dic) : '—'}
+                            </div>
+                          ) : (
+                            <NotaInput value={e.recup?.dic || ''} onCommit={v => actualizarRecup(e.id, 'dic', v)} title="Recup. Dic" primerCiclo={primerCiclo} aparte />
+                          )}
+                        </td>
+                        <td style={{ padding: '8px 11px', textAlign: 'center', background: '#fffbeb', borderLeft: 'var(--bim-sep)' }}>
+                          {soloLectura ? (
+                            <div className="nota-input flex items-center justify-center font-black" style={{ fontSize: primerCiclo ? '9px' : '12px', backgroundColor: colorNotaCiclo(e.recup?.feb, primerCiclo)?.bg || '', color: colorNotaCiclo(e.recup?.feb, primerCiclo)?.text || '#374151' }}>
+                              {e.recup?.feb ? (primerCiclo ? abrevConceptual(e.recup.feb) : e.recup.feb) : '—'}
+                            </div>
+                          ) : (
+                            <NotaInput value={e.recup?.feb || ''} onCommit={v => actualizarRecup(e.id, 'feb', v)} title="Recup. Feb" primerCiclo={primerCiclo} aparte />
+                          )}
                         </td>
                       </tr>
                     );
@@ -5327,7 +5425,7 @@ function ModalRegistroModificaciones({ db, onClose, showConfirm, showAlert }) {
                         <span className="text-purple-700">{log.alumno}</span>
                       </p>
                       <p className="text-xs font-semibold text-gray-600 mt-0.5">
-                        {log.materia} · {gradoLabel(log.grado)} · {log.bimestre}° Bimestre
+                        {log.materia} · {gradoLabel(log.grado)} · {log.instancia ? log.instancia : `${log.bimestre}° Bimestre`}
                         {log.criterio && log.criterio !== 'n1' && ` · ${log.criterio}`}
                       </p>
                       <div className="flex items-center gap-2 mt-1">
@@ -7821,6 +7919,8 @@ function NotasEspeciales({ db, globalStyles, modal, closeModal, usuario, alumnos
                           <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#2e3a8a', borderRight: 'var(--bim-sep)' }}>Prom.</th>
                           <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#2e3a8a', minWidth: 70, borderLeft: 'var(--bim-sep)', borderRight: 'var(--bim-sep)' }}>2° Cuat.</th>
                           <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#3b1d8a', minWidth: 75, borderLeft: 'var(--bim-sep)' }}>Final</th>
+                          <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#92400e', minWidth: 70, borderLeft: 'var(--bim-sep)' }}>Recup. Dic</th>
+                          <th style={{ padding: '9px 11px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,.9)', background: '#92400e', minWidth: 70, borderRight: 'var(--bim-sep)' }}>Recup. Feb</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -7870,6 +7970,8 @@ function NotasEspeciales({ db, globalStyles, modal, closeModal, usuario, alumnos
                               <CeldaNota val={b4} isCuat={true} />
                               <CeldaNota val={c2} isCuat={true} />
                               <CeldaNota val={pf} isFinal={true} />
+                              <CeldaNota val={e.recup?.dic || ''} />
+                              <CeldaNota val={e.recup?.feb || ''} />
                             </tr>
                           );
                         })}
